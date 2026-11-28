@@ -509,7 +509,9 @@ async function loadSettings() {
   try { sources = JSON.parse(SETTINGS.sources || "{}"); } catch (_) {}
   const srcNames = { remotive: "Remotive", remoteok: "RemoteOK", himalayas: "Himalayas", jobicy: "Jobicy", weworkremotely: "We Work Remotely",
     hn: "Hacker News: Who is hiring", ats: "Company career pages (Greenhouse/Lever/Ashby/Workable/Recruitee/SmartRecruiters)",
-    linkedin: "LinkedIn (public listings, no login)" };
+    linkedin: "LinkedIn (public listings, no login)",
+    social_search: "LinkedIn / X hiring posts (via search, no login)", reddit: "Reddit hiring threads", bluesky: "Bluesky",
+    labs: "Professor & university lab pages" };
 
   $("#settings-form").innerHTML = `
     ${sw("paused", "Running", "Turn off to pause everything (finding and applying).", true)}
