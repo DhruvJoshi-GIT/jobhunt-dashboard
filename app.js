@@ -13,7 +13,7 @@ let SETTINGS = {};
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? esc(u) : "#");
+const safeUrl = (u) => (/^(https?:\/\/|mailto:)/i.test(u || "") ? esc(u) : "#");
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
 const ago = (iso) => {
   if (!iso) return "";
@@ -119,7 +119,8 @@ async function loadOverview() {
     sql(`SELECT company, title, starts_at, link, subject, sender, snippet, invite_sent FROM interviews
          WHERE starts_at IS NULL OR starts_at >= $1 ORDER BY starts_at ASC LIMIT 6`, [now()]),
     sql(`SELECT SUM(CASE WHEN applied_at >= $1 THEN 1 ELSE 0 END) AS applied,
-                SUM(CASE WHEN status = 'ready' AND status_at >= $1 THEN 1 ELSE 0 END) AS ready FROM jobs`, [today]),
+                SUM(CASE WHEN status = 'ready' AND status_at >= $1 THEN 1 ELSE 0 END) AS ready,
+                SUM(CASE WHEN ats = 'email' AND applied_at >= $1 THEN 1 ELSE 0 END) AS emailed FROM jobs`, [today]),
     loadSettingsData(),
   ]);
   const cap = Number(SETTINGS.daily_cap || 0);
@@ -130,7 +131,8 @@ async function loadOverview() {
   $("#health").innerHTML = `<div class="card run health">
       ${SETTINGS.paused === "1" ? "⏸ <b>Paused</b>" : testMode ? "🧪 <b>Test mode</b>: forms are filled, nothing is submitted" : "🚀 <b>Live</b>: applying automatically"}
       <br><span class="muted">${testMode ? "Filled" : "Applied"} today: <b>${usedToday}</b> of ${cap} (daily cap)
-      ${testMode ? ` · applied for real today: ${Number(todays[0].applied || 0)}` : ""}</span>
+      ${testMode ? ` · applied for real today: ${Number(todays[0].applied || 0)}` : ""}
+      · emailed today: ${Number(todays[0].emailed || 0)} of ${esc(SETTINGS.email_daily_cap || "15")}</span>
       <div class="meter"><span style="width:${cap ? Math.min(100, Math.round((100 * usedToday) / cap)) : 0}%"></span></div></div>`;
   document.querySelectorAll("#view-toggle [data-view]").forEach((b) => {
     b.classList.toggle("on", b.dataset.view === VIEW);
@@ -207,6 +209,7 @@ function jobCard(j) {
   ].filter(Boolean).map((t) => `<span class="tag">${esc(t)}</span>`));
   if (j.salary) tags.unshift(`<span class="tag money">${esc(j.salary)}</span>`);
   if (CAN_AUTO(j)) tags.push(`<span class="tag auto">auto-apply possible</span>`);
+  if (j.ats === "email") tags.push(`<span class="tag auto">applies by email</span>`);
   if (Number(j.attempts)) tags.push(`<span class="tag">tried ${Number(j.attempts)}×</span>`);
   (j.flags || "").split(", ").filter(Boolean).forEach((f) => tags.push(`<span class="tag flag">${esc(f)}</span>`));
 
@@ -513,6 +516,7 @@ async function loadSettings() {
     ${sw("auto_apply", "Auto-apply", "On: applies by itself to every good match on Greenhouse/Lever/Ashby/Workable forms, no tap needed.")}
     ${sw("dry_run", "Test mode", "On: fills forms and takes screenshots but does NOT submit. Turn off when you're happy.")}
     ${num("daily_cap", "Max automatic applications per day", "Safety limit.", 0, 50)}
+    ${num("email_daily_cap", "Max email applications per day", "Emails to professors and founders who posted a job. Kept low so Gmail doesn't mark you as spam.", 0, 50)}
     ${num("auto_threshold", "Minimum match score for auto-apply", "Jobs below this wait in the queue for you.", 0, 100)}
     ${sw("remote_internships", "Also remote internships", "Off: internships only in Bangalore. On: also work-from-home internships open to India.")}
     ${sw("bangalore_office", "Also Bangalore office jobs", "On: full-time / part-time / contract jobs in Bangalore offices (not only remote).")}
