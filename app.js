@@ -104,10 +104,11 @@ function handleError(err) {
 const WORKER_EVERY = { collector: 6, applier: 1, inbox: 0.5, watchdog: 3, writer: 2 };
 const WORKER_LABEL = { collector: "Job finder", applier: "Applier", inbox: "Inbox reader", watchdog: "Watchdog", writer: "Writer" };
 const VIEW_KEY = "jobhunt.view";
-let VIEW = localStorage.getItem(VIEW_KEY) || "all"; // all | jobs | internships
+let VIEW = localStorage.getItem(VIEW_KEY) || "all"; // all | jobs | internships | research
 const every = (h) => (!h ? "?" : h < 1 ? `${Math.round(h * 60)} min` : `${h} h`);
 const midnight = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.toISOString().replace(/\.\d+Z$/, "Z"); };
-const inView = (r) => VIEW === "all" || (VIEW === "internships") === (r.category === "internship");
+const VIEW_CAT = { internships: "internship", research: "research" };
+const inView = (r) => VIEW === "all" || (VIEW === "jobs" ? !["internship", "research"].includes(r.category) : r.category === VIEW_CAT[VIEW]);
 
 async function loadOverview() {
   const today = midnight();
@@ -139,7 +140,7 @@ async function loadOverview() {
     b.onclick = () => { VIEW = b.dataset.view; localStorage.setItem(VIEW_KEY, VIEW); loadOverview().catch(handleError); };
   });
   const c = (pred) => counts.filter((r) => inView(r) && pred(r)).reduce((a, r) => a + Number(r.n), 0);
-  const word = { all: "", jobs: " (jobs)", internships: " (internships)" }[VIEW];
+  const word = { all: "", jobs: " (jobs)", internships: " (internships)", research: " (research)" }[VIEW] || "";
   const stats = [
     ["Interviews" + word, c((r) => r.status === "interview"), "interviews"],
     ["Applied ✅", c((r) => ["applied", "interview", "offer", "declined"].includes(r.status)), "tracking:applied"],
@@ -153,7 +154,7 @@ async function loadOverview() {
   $("#stats").querySelectorAll("[data-go]").forEach((b) => b.onclick = () => {
     const [tab, filter] = b.dataset.go.split(":");
     if (filter) $("#t-status").value = filter;
-    if (tab === "queue") $("#q-category").value = VIEW === "internships" ? "internship" : "";
+    if (tab === "queue") $("#q-category").value = VIEW_CAT[VIEW] || "";
     showTab(tab);
   });
 
@@ -188,10 +189,10 @@ const STATUS_LABEL = {
   new: "In queue", prepared: "Ready for you", approved: "Applying soon", ready: "Ready (test mode)", closed: "Job closed", applying: "Applying…", applied: "Applied", failed: "Auto-apply failed",
   interview: "Interview", offer: "Offer 🎉", declined: "Company said no", rejected: "Skipped",
 };
-const TYPES = [["internship", "🎓 Internships"], ["fulltime", "💼 Full-time"], ["parttime", "⏱ Part-time"],
+const TYPES = [["research", "🔬 Research (labs / professors)"], ["internship", "🎓 Internships"], ["fulltime", "💼 Full-time"], ["parttime", "⏱ Part-time"],
                ["contract", "📄 Contract"], ["", "❔ Type not stated"]];
-const TYPE_NAME = { internship: "Internship", fulltime: "Full-time", parttime: "Part-time", contract: "Contract", "": "Type not stated" };
-const typeOf = (j) => (j.category === "internship" ? "internship" : (j.kind || ""));
+const TYPE_NAME = { research: "Research", internship: "Internship", fulltime: "Full-time", parttime: "Part-time", contract: "Contract", "": "Type not stated" };
+const typeOf = (j) => (j.category === "internship" || j.category === "research" ? j.category : (j.kind || ""));
 function grouped(rows, render) {
   return TYPES.map(([k, title]) => {
     const g = rows.filter((j) => typeOf(j) === k);
@@ -205,7 +206,9 @@ function jobCard(j) {
   const score = Number(j.score) || 0;
   const tags = [`<span class="tag type">${esc(TYPE_NAME[typeOf(j)])}</span>`].concat([
     j.category === "internship" ? ((j.location || "").toLowerCase().includes("work from home") ? "Work from home" : "") :
-      j.category === "blr_office" ? "Bangalore office" : "Remote", `CV: ${j.variant}`, j.source,
+      j.category === "blr_office" ? "Bangalore office" :
+      j.category === "research" ? (j.kind === "internship" ? "Research internship" : (j.location || "").slice(0, 40)) : "Remote",
+    `CV: ${j.variant}`, j.source,
   ].filter(Boolean).map((t) => `<span class="tag">${esc(t)}</span>`));
   if (j.salary) tags.unshift(`<span class="tag money">${esc(j.salary)}</span>`);
   if (CAN_AUTO(j)) tags.push(`<span class="tag auto">auto-apply possible</span>`);
@@ -298,8 +301,8 @@ async function loadQueue() {
   let where = "status = $1";
   if (cat) { params.push(cat); where += ` AND category = $${params.length}`; }
   if (type === "internship") where += " AND category = 'internship'";
-  else if (type === "none") where += " AND category <> 'internship' AND (kind = '' OR kind IS NULL)";
-  else if (type) { params.push(type); where += ` AND category <> 'internship' AND kind = $${params.length}`; }
+  else if (type === "none") where += " AND category NOT IN ('internship', 'research') AND (kind = '' OR kind IS NULL)";
+  else if (type) { params.push(type); where += ` AND category NOT IN ('internship', 'research') AND kind = $${params.length}`; }
   if (words) { params.push(`%${words}%`); where += ` AND (LOWER(title) LIKE $${params.length} OR LOWER(company) LIKE $${params.length} OR LOWER(description) LIKE $${params.length})`; }
   const rows = await sql(`SELECT ${JOB_FIELDS} FROM jobs WHERE ${where} ORDER BY ${sort} LIMIT 150`, params);
   const list = $("#queue-list");
