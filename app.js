@@ -101,20 +101,37 @@ function handleError(err) {
 /* ---------- overview ---------- */
 
 /* How often each worker loop runs (hours). A worker is late (red) after 2x its interval. */
-const WORKER_EVERY = { collector: 6, applier: 1, inbox: 2, watchdog: 3, writer: 2 };
+const WORKER_EVERY = { collector: 6, applier: 1, inbox: 0.5, watchdog: 3, writer: 2 };
 const WORKER_LABEL = { collector: "Job finder", applier: "Applier", inbox: "Inbox reader", watchdog: "Watchdog", writer: "Writer" };
 const VIEW_KEY = "jobhunt.view";
 let VIEW = localStorage.getItem(VIEW_KEY) || "all"; // all | jobs | internships
+const every = (h) => (!h ? "?" : h < 1 ? `${Math.round(h * 60)} min` : `${h} h`);
+const midnight = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.toISOString().replace(/\.\d+Z$/, "Z"); };
 const inView = (r) => VIEW === "all" || (VIEW === "internships") === (r.category === "internship");
 
 async function loadOverview() {
-  const [counts, runs, workers] = await Promise.all([
+  const today = midnight();
+  const [counts, runs, workers, ivs, todays] = await Promise.all([
     sql(`SELECT status, category, CASE WHEN COALESCE(apply_log, '') LIKE 'NEEDS:%' THEN 1 ELSE 0 END AS asks, COUNT(*) AS n
          FROM jobs GROUP BY status, category, CASE WHEN COALESCE(apply_log, '') LIKE 'NEEDS:%' THEN 1 ELSE 0 END`),
     sql("SELECT kind, started_at, finished_at, ok, summary FROM runs ORDER BY started_at DESC LIMIT 8"),
     sql("SELECT name, last_seen, state, note FROM workers ORDER BY name").catch(() => null),
+    sql(`SELECT company, title, starts_at, link, subject, sender, snippet, invite_sent FROM interviews
+         WHERE starts_at IS NULL OR starts_at >= $1 ORDER BY starts_at ASC LIMIT 6`, [now()]),
+    sql(`SELECT SUM(CASE WHEN applied_at >= $1 THEN 1 ELSE 0 END) AS applied,
+                SUM(CASE WHEN status = 'ready' AND status_at >= $1 THEN 1 ELSE 0 END) AS ready FROM jobs`, [today]),
     loadSettingsData(),
   ]);
+  const cap = Number(SETTINGS.daily_cap || 0);
+  const testMode = SETTINGS.dry_run === "1";
+  const usedToday = Number(todays[0].applied || 0) + (testMode ? Number(todays[0].ready || 0) : 0);
+  $("#ov-interviews").innerHTML = ivs.length ? ivs.map(ivCard).join("")
+    : `<div class="empty">No interviews coming up. When an interview email arrives you get a calendar invite and a summary email.</div>`;
+  $("#health").innerHTML = `<div class="card run health">
+      ${SETTINGS.paused === "1" ? "⏸ <b>Paused</b>" : testMode ? "🧪 <b>Test mode</b>: forms are filled, nothing is submitted" : "🚀 <b>Live</b>: applying automatically"}
+      <br><span class="muted">${testMode ? "Filled" : "Applied"} today: <b>${usedToday}</b> of ${cap} (daily cap)
+      ${testMode ? ` · applied for real today: ${Number(todays[0].applied || 0)}` : ""}</span>
+      <div class="meter"><span style="width:${cap ? Math.min(100, Math.round((100 * usedToday) / cap)) : 0}%"></span></div></div>`;
   document.querySelectorAll("#view-toggle [data-view]").forEach((b) => {
     b.classList.toggle("on", b.dataset.view === VIEW);
     b.onclick = () => { VIEW = b.dataset.view; localStorage.setItem(VIEW_KEY, VIEW); loadOverview().catch(handleError); };
@@ -122,12 +139,12 @@ async function loadOverview() {
   const c = (pred) => counts.filter((r) => inView(r) && pred(r)).reduce((a, r) => a + Number(r.n), 0);
   const word = { all: "", jobs: " (jobs)", internships: " (internships)" }[VIEW];
   const stats = [
-    ["In queue" + word, c((r) => r.status === "new"), "queue"],
+    ["Interviews" + word, c((r) => r.status === "interview"), "interviews"],
     ["Applied ✅", c((r) => ["applied", "interview", "offer", "declined"].includes(r.status)), "tracking:applied"],
-    ["Ready, sending next run", c((r) => r.status === "ready"), "tracking:ready"],
-    ["Applying soon", c((r) => ["approved", "applying"].includes(r.status)), "tracking:approved,applying"],
-    ["Need you", c((r) => r.status === "prepared" || (r.status === "failed" && !Number(r.asks))), "needs"],
-    ["Interviews", c((r) => r.status === "interview"), "interviews"],
+    ["Ready (test mode)", c((r) => r.status === "ready"), "tracking:ready"],
+    ["In queue", c((r) => ["new", "approved", "applying"].includes(r.status)), "queue"],
+    ["Skipped by the agent", c((r) => r.status === "prepared" || (r.status === "failed" && !Number(r.asks))), "needs"],
+    ["Offers", c((r) => r.status === "offer"), "tracking:offer"],
   ];
   $("#stats").innerHTML = stats.map(([label, n, tab]) =>
     `<button class="stat" data-go="${tab}" style="text-align:left;cursor:pointer"><b>${n}</b><span>${esc(label)}</span></button>`).join("");
@@ -147,7 +164,7 @@ async function loadOverview() {
       const icon = !w ? "⚪" : bad ? "🔴" : w.state === "working" ? "🟡" : "🟢";
       const what = !w ? "never seen" : `${esc(w.state || "?")} · ${esc(ago(w.last_seen) || "never")}${late ? " · late" : ""}`;
       return `<div class="card run worker ${bad ? "late" : ""}">${icon} <b>${esc(WORKER_LABEL[name] || name)}</b>
-        <span class="muted">· ${what} · every ${WORKER_EVERY[name] || "?"} h</span>
+        <span class="muted">· ${what} · every ${every(WORKER_EVERY[name])}</span>
         ${w && w.note ? `<br><span class="muted">${esc(w.note)}</span>` : ""}</div>`;
     }).join("");
 
@@ -160,7 +177,7 @@ async function loadOverview() {
     if (s.errors && Object.keys(s.errors).length) parts.push(`⚠ errors: ${Object.keys(s.errors).join(", ")}`);
     if (s.note) parts.push(s.note);
     return `<div class="card run">${r.ok ? "✅" : "⚠️"} <b>${esc(r.kind)}</b> · ${esc(ago(r.started_at))}<br><span class="muted">${esc(parts.join(" · "))}</span></div>`;
-  }).join("") : `<div class="empty">No runs yet. The job finder runs automatically twice a day.</div>`;
+  }).join("") : `<div class="empty">No runs yet. Everything runs on GitHub Actions: the job finder every 6 h, applying every hour, the inbox every 30 min.</div>`;
 }
 
 /* ---------- job cards ---------- */
@@ -296,18 +313,22 @@ async function loadTracking() {
   wireCards(list, loadTracking);
 }
 
+function ivCard(i) {
+  return `<div class="card iv"><b>${esc(i.company || i.sender)}</b> · ${esc(i.title || i.subject)}<br>
+      <span class="muted">${i.starts_at ? "🗓 " + esc(new Date(i.starts_at).toLocaleString()) : "Time not found in the email"}
+      ${Number(i.invite_sent) ? " · calendar invite sent" : ""}</span>
+      ${i.link ? `<br><a href="${safeUrl(i.link)}" target="_blank" rel="noopener noreferrer">Meeting link ↗</a>` : ""}
+      <div class="muted" style="font-size:.85rem;margin-top:.3rem">${esc(i.snippet || "")}</div></div>`;
+}
+
 async function loadInterviews() {
   const [ivs, jobs] = await Promise.all([
     sql("SELECT company, title, starts_at, link, subject, sender, snippet, invite_sent FROM interviews ORDER BY starts_at DESC LIMIT 50"),
     sql(`SELECT ${JOB_FIELDS} FROM jobs WHERE status = 'interview' ORDER BY status_at DESC`),
   ]);
-  const ivHtml = ivs.map((i) => `<div class="card"><b>${esc(i.company || i.sender)}</b> · ${esc(i.title || i.subject)}<br>
-      <span class="muted">${i.starts_at ? "🗓 " + esc(new Date(i.starts_at).toLocaleString()) : "Time not found in the email"}
-      ${Number(i.invite_sent) ? " · calendar invite sent" : ""}</span>
-      ${i.link ? `<br><a href="${safeUrl(i.link)}" target="_blank" rel="noopener noreferrer">Meeting link ↗</a>` : ""}
-      <div class="muted" style="font-size:.85rem;margin-top:.3rem">${esc(i.snippet || "")}</div></div>`).join("");
+  const ivHtml = ivs.map(ivCard).join("");
   $("#interview-list").innerHTML = (ivHtml + jobs.map(jobCard).join("")) ||
-    `<div class="empty">No interviews yet. When an interview email arrives in Gmail, it shows up here and you get a calendar invite.</div>`;
+    `<div class="empty">No interviews yet. When an interview email arrives in Gmail, it shows up here and you get a calendar invite + a summary email.</div>`;
   wireCards($("#interview-list"), loadInterviews);
 }
 
@@ -350,11 +371,11 @@ async function loadNeeds() {
       rows.filter((j) => j.status === "new" && !j.ats), jobCard],
   ];
   const total = sections.slice(0, 6).reduce((a, s) => a + s[2].length, 0);
-  const nb = $("#n-badge"); nb.textContent = total; nb.classList.toggle("hidden", !total);
+  const nb = $("#n-badge"); nb.textContent = total; nb.classList.toggle("hidden", !total);  // grey count, optional
   $("#needs-list").innerHTML = sections.map(([title, help, list, card]) => list.length ? `
       <h2 class="section-h">${title} (${list.length})</h2><p class="hint">${help}</p>${grouped(list, card)}` : "").join("")
-    + (Number(pending[0].n) ? `<p class="hint">⏳ ${pending[0].n} more LinkedIn / Workday / other-site applications are being prepared for you (a batch every hour).</p>` : "")
-    || `<div class="empty">Nothing needs you right now. 🎉</div>`;
+    + (Number(pending[0].n) ? `<p class="hint">⏳ ${pending[0].n} more LinkedIn / Workday / other-site applications are waiting (LinkedIn and Workday are never submitted automatically).</p>` : "")
+    || `<div class="empty">Nothing skipped. 🎉</div>`;
   $("#needs-list").querySelectorAll("[data-copy]").forEach((b) => b.onclick = async () => {
     try { await navigator.clipboard.writeText(b.closest(".job").querySelector(`[data-text="${b.dataset.copy}"]`).textContent); toast("Copied"); }
     catch (_) { toast("Long-press the text to copy it"); }
@@ -424,7 +445,7 @@ async function loadQuestions() {
     card.querySelector("[data-save]").onclick = async () => {
       try {
         await sql("UPDATE answers SET answer = $1, answered_at = $2 WHERE question = $3", [ta.value.trim(), now(), r.question]);
-        toast("Saved. Waiting applications will go out within the hour.");
+        toast("Saved. It's used on every future form.");
         loadQuestions();
       } catch (err) { handleError(err); }
     };

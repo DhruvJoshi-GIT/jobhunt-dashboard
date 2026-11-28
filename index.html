@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0f172a">
   <title>Job Hunt · Dhruv</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>">
-  <link rel="stylesheet" href="style.css?v=12">
+  <link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
   <!-- Login -->
@@ -36,11 +36,11 @@
 
     <nav class="tabs" id="tabs">
       <button data-tab="overview" class="active">Overview</button>
-      <button data-tab="queue">Queue</button>
-      <button data-tab="needs">Needs you <span id="n-badge" class="badge hidden"></span></button>
-      <button data-tab="questions">Questions <span id="q-badge" class="badge hidden"></span></button>
-      <button data-tab="tracking">Applications</button>
       <button data-tab="interviews">Interviews</button>
+      <button data-tab="tracking">Applications</button>
+      <button data-tab="queue">Queue</button>
+      <button data-tab="needs">Skipped (optional) <span id="n-badge" class="badge soft hidden"></span></button>
+      <button data-tab="questions">Answers <span id="q-badge" class="badge soft hidden"></span></button>
       <button data-tab="filtered">Filtered out</button>
       <button data-tab="cvs">CVs</button>
       <button data-tab="settings">Settings</button>
@@ -51,9 +51,13 @@
         <div id="view-toggle" class="seg" role="group" aria-label="Show">
           <button data-view="all">All</button><button data-view="jobs">💼 Jobs</button><button data-view="internships">🎓 Internships</button>
         </div>
-        <div id="stats" class="stats"></div>
-        <h2>Workers</h2>
+        <h2>Coming up</h2>
+        <div id="ov-interviews" class="list"></div>
+        <h2>Pipeline health</h2>
+        <div id="health"></div>
         <div id="workers"></div>
+        <h2>Totals</h2>
+        <div id="stats" class="stats"></div>
         <h2>Last runs</h2>
         <div id="runs"></div>
       </section>
@@ -80,17 +84,17 @@
           </select>
           <input id="q-search" type="search" placeholder="Search title, company, skill…">
         </div>
-        <p class="hint">Jobs marked <b>auto-apply</b> are applied to automatically (no tap needed). Tap <b>✅ Apply for me</b> to push one to the front, or <b>✕ Skip</b> to never apply.</p>
+        <p class="hint">Good matches on supported sites are applied to automatically, no tap needed. You can still tap <b>✕ Skip</b> to never apply to one.</p>
         <div id="queue-list" class="list"></div>
       </section>
 
       <section id="tab-needs" class="tab hidden">
-        <p class="hint">The few things the agent can't finish alone. Everything is pre-filled: copy, paste, press Submit, then tap <b>I submitted it</b>.</p>
+        <p class="hint">Optional. Jobs the agent skipped because it isn't allowed to finish them (CAPTCHA, LinkedIn, Workday) or couldn't answer a question from your facts. Nothing here blocks the pipeline. If you want one anyway, the answers are pre-filled: copy, paste, Submit, then tap <b>I submitted it</b>.</p>
         <div id="needs-list"></div>
       </section>
 
       <section id="tab-questions" class="tab hidden">
-        <p class="hint">Questions an application form asked that the agent couldn't answer from your profile. Answer once; it's remembered and used on every future form, and the waiting applications go out automatically.</p>
+        <p class="hint">Optional. Form questions the agent has seen, with the answers it saved. Questions it couldn't answer from your facts are listed first; answering one here means future forms that ask it won't be skipped.</p>
         <div id="questions-list" class="list"></div>
       </section>
 
@@ -145,7 +149,7 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="config.js?v=12"></script>
-  <script src="app.js?v=12"></script>
+  <script src="config.js?v=13"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>

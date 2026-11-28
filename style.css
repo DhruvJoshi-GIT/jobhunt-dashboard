@@ -112,3 +112,8 @@ input, select, textarea { font: inherit; color: var(--text); background: var(--c
 .seg button.on { background: var(--accent); color: #fff; }
 .worker { margin-bottom: .5rem; }
 .worker.late { border-color: var(--bad); box-shadow: inset 3px 0 0 var(--bad); }
+.badge.soft { background: var(--muted); }
+.health { margin-bottom: .5rem; }
+.meter { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; margin-top: .45rem; }
+.meter span { display: block; height: 100%; background: var(--accent); }
+.iv { margin-bottom: .5rem; }
