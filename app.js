@@ -118,8 +118,8 @@ async function loadOverview() {
     sql("SELECT name, last_seen, state, note FROM workers ORDER BY name").catch(() => null),
     sql(`SELECT company, title, starts_at, link, subject, sender, snippet, invite_sent FROM interviews
          WHERE starts_at IS NULL OR starts_at >= $1 ORDER BY starts_at ASC LIMIT 6`, [now()]),
-    sql(`SELECT SUM(CASE WHEN applied_at >= $1 THEN 1 ELSE 0 END) AS applied,
-                SUM(CASE WHEN status = 'ready' AND status_at >= $1 THEN 1 ELSE 0 END) AS ready,
+    sql(`SELECT SUM(CASE WHEN applied_at >= $1 AND COALESCE(ats, '') <> 'email' THEN 1 ELSE 0 END) AS applied,
+                SUM(CASE WHEN status = 'ready' AND status_at >= $1 AND COALESCE(ats, '') <> 'email' THEN 1 ELSE 0 END) AS ready,
                 SUM(CASE WHEN ats = 'email' AND applied_at >= $1 THEN 1 ELSE 0 END) AS emailed FROM jobs`, [today]),
     loadSettingsData(),
   ]);
