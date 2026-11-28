@@ -100,20 +100,33 @@ function handleError(err) {
 
 /* ---------- overview ---------- */
 
+/* How often each worker loop runs (hours). A worker is late (red) after 2x its interval. */
+const WORKER_EVERY = { collector: 6, applier: 1, inbox: 2, watchdog: 3, writer: 2 };
+const WORKER_LABEL = { collector: "Job finder", applier: "Applier", inbox: "Inbox reader", watchdog: "Watchdog", writer: "Writer" };
+const VIEW_KEY = "jobhunt.view";
+let VIEW = localStorage.getItem(VIEW_KEY) || "all"; // all | jobs | internships
+const inView = (r) => VIEW === "all" || (VIEW === "internships") === (r.category === "internship");
+
 async function loadOverview() {
-  const [counts, runs] = await Promise.all([
-    sql("SELECT status, category, COUNT(*) AS n FROM jobs GROUP BY status, category"),
+  const [counts, runs, workers] = await Promise.all([
+    sql(`SELECT status, category, CASE WHEN COALESCE(apply_log, '') LIKE 'NEEDS:%' THEN 1 ELSE 0 END AS asks, COUNT(*) AS n
+         FROM jobs GROUP BY status, category, CASE WHEN COALESCE(apply_log, '') LIKE 'NEEDS:%' THEN 1 ELSE 0 END`),
     sql("SELECT kind, started_at, finished_at, ok, summary FROM runs ORDER BY started_at DESC LIMIT 8"),
+    sql("SELECT name, last_seen, state, note FROM workers ORDER BY name").catch(() => null),
     loadSettingsData(),
   ]);
-  const c = (pred) => counts.filter(pred).reduce((a, r) => a + Number(r.n), 0);
+  document.querySelectorAll("#view-toggle [data-view]").forEach((b) => {
+    b.classList.toggle("on", b.dataset.view === VIEW);
+    b.onclick = () => { VIEW = b.dataset.view; localStorage.setItem(VIEW_KEY, VIEW); loadOverview().catch(handleError); };
+  });
+  const c = (pred) => counts.filter((r) => inView(r) && pred(r)).reduce((a, r) => a + Number(r.n), 0);
+  const word = { all: "", jobs: " (jobs)", internships: " (internships)" }[VIEW];
   const stats = [
-    ["In queue", c((r) => r.status === "new"), "queue"],
-    ["Internships in queue", c((r) => r.status === "new" && r.category === "internship"), "queue"],
+    ["In queue" + word, c((r) => r.status === "new"), "queue"],
     ["Applied ✅", c((r) => ["applied", "interview", "offer", "declined"].includes(r.status)), "tracking:applied"],
     ["Ready, sending next run", c((r) => r.status === "ready"), "tracking:ready"],
     ["Applying soon", c((r) => ["approved", "applying"].includes(r.status)), "tracking:approved,applying"],
-    ["Need you", c((r) => r.status === "failed"), "tracking"],
+    ["Need you", c((r) => r.status === "prepared" || (r.status === "failed" && !Number(r.asks))), "needs"],
     ["Interviews", c((r) => r.status === "interview"), "interviews"],
   ];
   $("#stats").innerHTML = stats.map(([label, n, tab]) =>
@@ -121,8 +134,22 @@ async function loadOverview() {
   $("#stats").querySelectorAll("[data-go]").forEach((b) => b.onclick = () => {
     const [tab, filter] = b.dataset.go.split(":");
     if (filter) $("#t-status").value = filter;
+    if (tab === "queue") $("#q-category").value = VIEW === "internships" ? "internship" : "";
     showTab(tab);
   });
+
+  $("#workers").innerHTML = workers === null ? `<div class="empty">No worker heartbeats yet (the workers table is not set up).</div>`
+    : Object.keys(WORKER_EVERY).concat(workers.map((w) => w.name).filter((n) => !WORKER_EVERY[n])).map((name) => {
+      const w = workers.find((x) => x.name === name);
+      const age = w && w.last_seen ? (Date.now() - new Date(w.last_seen).getTime()) / 3600000 : Infinity;
+      const late = !(age <= 2 * (WORKER_EVERY[name] || 6));
+      const bad = w && (late || w.state === "error");
+      const icon = !w ? "⚪" : bad ? "🔴" : w.state === "working" ? "🟡" : "🟢";
+      const what = !w ? "never seen" : `${esc(w.state || "?")} · ${esc(ago(w.last_seen) || "never")}${late ? " · late" : ""}`;
+      return `<div class="card run worker ${bad ? "late" : ""}">${icon} <b>${esc(WORKER_LABEL[name] || name)}</b>
+        <span class="muted">· ${what} · every ${WORKER_EVERY[name] || "?"} h</span>
+        ${w && w.note ? `<br><span class="muted">${esc(w.note)}</span>` : ""}</div>`;
+    }).join("");
 
   $("#runs").innerHTML = runs.length ? runs.map((r) => {
     let s = {};
@@ -139,7 +166,7 @@ async function loadOverview() {
 /* ---------- job cards ---------- */
 
 const STATUS_LABEL = {
-  new: "In queue", prepared: "Ready for you (Internshala)", approved: "Applying soon", ready: "Ready (test mode)", closed: "Job closed", applying: "Applying…", applied: "Applied", failed: "Auto-apply failed",
+  new: "In queue", prepared: "Ready for you", approved: "Applying soon", ready: "Ready (test mode)", closed: "Job closed", applying: "Applying…", applied: "Applied", failed: "Auto-apply failed",
   interview: "Interview", offer: "Offer 🎉", declined: "Company said no", rejected: "Skipped",
 };
 const TYPES = [["internship", "🎓 Internships"], ["fulltime", "💼 Full-time"], ["parttime", "⏱ Part-time"],
@@ -152,7 +179,8 @@ function grouped(rows, render) {
     return g.length ? `<div class="group-h">${title} (${g.length})</div><div class="list">${g.map(render).join("")}</div>` : "";
   }).join("");
 }
-const CAN_AUTO = (j) => ["greenhouse", "lever", "ashby"].includes(j.ats);
+const CAN_AUTO = (j) => ["greenhouse", "lever", "ashby", "workable"].includes(j.ats);
+const MAX_ATTEMPTS = 3;
 
 function jobCard(j) {
   const score = Number(j.score) || 0;
@@ -162,6 +190,7 @@ function jobCard(j) {
   ].filter(Boolean).map((t) => `<span class="tag">${esc(t)}</span>`));
   if (j.salary) tags.unshift(`<span class="tag money">${esc(j.salary)}</span>`);
   if (CAN_AUTO(j)) tags.push(`<span class="tag auto">auto-apply possible</span>`);
+  if (Number(j.attempts)) tags.push(`<span class="tag">tried ${Number(j.attempts)}×</span>`);
   (j.flags || "").split(", ").filter(Boolean).forEach((f) => tags.push(`<span class="tag flag">${esc(f)}</span>`));
 
   const btn = (label, cls, act) => `<button class="btn small ${cls}" data-act="${act}">${label}</button>`;
@@ -171,7 +200,7 @@ function jobCard(j) {
     actions.push(btn("Mark applied", "", "applied"));
     actions.push(btn("✕ Skip", "bad", "rejected"));
   } else {
-    if (j.status === "failed") actions.push(btn("↻ Try again", "good", "approved"));
+    if (j.status === "failed" && Number(j.attempts || 0) < MAX_ATTEMPTS) actions.push(btn("↻ Try again", "good", "approved"));
     if (["approved", "failed", "applying", "ready"].includes(j.status)) actions.push(btn("Mark applied", "", "applied"));
     if (["applied", "approved"].includes(j.status)) actions.push(btn("🎤 Interview", "good", "interview"));
     if (["applied", "interview"].includes(j.status)) actions.push(btn("Company said no", "", "declined"));
@@ -188,7 +217,6 @@ function jobCard(j) {
         <div class="job-meta">${esc(j.company)} · ${esc((j.location || "").slice(0, 90))} · found ${esc(ago(j.found_at))}
           ${j.status !== "new" ? ` · <b>${esc(STATUS_LABEL[j.status] || j.status)}</b> ${esc(ago(j.status_at))}` : ""}</div>
         <div class="tags">${tags.join("")}</div>
-        ${/^Internshala: /.test(j.notes || "") ? `<div class="job-meta" style="margin-top:.35rem">📬 ${esc(j.notes.slice(13, 120))}</div>` : ""}
       </div>
     </div>
     <div class="actions">${actions.join("")}</div>
@@ -239,7 +267,7 @@ async function toggleDetails(card, id) {
   };
 }
 
-const JOB_FIELDS = "id, source, apply_log, notes, company, title, location, kind, category, url, apply_url, ats, salary, found_at, score, variant, flags, status, status_at";
+const JOB_FIELDS = "id, source, attempts, apply_log, notes, company, title, location, kind, category, url, apply_url, ats, salary, found_at, score, variant, flags, status, status_at";
 
 async function loadQueue() {
   const cat = $("#q-category").value;
@@ -298,33 +326,34 @@ async function loadFiltered() {
 
 async function loadNeeds() {
   const rows = await sql(`SELECT ${JOB_FIELDS} FROM jobs WHERE status = 'prepared'
-      OR (status = 'failed' AND apply_log NOT LIKE 'NEEDS:%')
-      OR (status = 'new' AND ats IN ('workday', '')) ORDER BY score DESC LIMIT 300`);
-  const pending = await sql("SELECT COUNT(*) AS n FROM jobs WHERE status = 'new' AND ats IN ('internshala', 'linkedin')");
-  // (Greenhouse jobs are filled by the agent first, then show up here)
+      OR (status = 'failed' AND COALESCE(apply_log, '') NOT LIKE 'NEEDS:%')
+      OR (status = 'new' AND COALESCE(ats, '') IN ('workday', '')) ORDER BY score DESC LIMIT 300`);
+  const pending = await sql("SELECT COUNT(*) AS n FROM jobs WHERE status IN ('approved', 'applying') AND COALESCE(ats, '') IN ('linkedin', 'workday', '')");
+  const log = (j) => j.apply_log || "";
+  const prep = (j) => j.status === "prepared";
   const sections = [
-    ["📝 Internshala: ready for you to submit", "The answers are written for you. Open the internship, tap Apply, paste them, Submit.",
-      rows.filter((j) => j.status === "prepared" && j.ats === "internshala"), internshalaCard],
-    ["🌱 Greenhouse: apply + enter the email code", "Greenhouse emails a code that only you can type, so the agent prepares every answer instead of submitting. Open it, upload your CV (it pre-fills most fields), paste the rest, Submit, type the code.",
-      rows.filter((j) => j.status === "prepared" && j.ats === "greenhouse"), greenhouseCard],
     ["🔗 LinkedIn Easy Apply", "Open it in the LinkedIn app, tap Easy Apply (it fills your profile), upload the CV named below if asked, paste answers, Submit.",
-      rows.filter((j) => j.status === "prepared" && j.ats === "linkedin"), internshalaCard],
+      rows.filter((j) => prep(j) && j.ats === "linkedin"), preparedCard],
+    ["🏢 Workday: ready for you", "Big companies' hiring system: each company needs its own Workday account (email + password), so the agent prepares everything and you submit.",
+      rows.filter((j) => prep(j) && j.ats === "workday"), preparedCard],
+    ["📝 Ready for you to submit", "The agent can't submit on this site, so it wrote the answers for you. Open it, paste them, Submit.",
+      rows.filter((j) => prep(j) && !["linkedin", "workday"].includes(j.ats)), preparedCard],
     ["🔒 CAPTCHA: just press Submit", "The form is filled up to the “I'm not a robot” check. Open it, tick it, Submit.",
-      rows.filter((j) => j.status === "failed" && /^CAPTCHA/.test(j.apply_log || "")), jobCard],
-    ["✉️ Needs the email code", "This site sends a security code to your email before it accepts an application. Open it, apply (every answer is in Details), and type the code from your email.",
-      rows.filter((j) => j.status === "failed" && /^EMAIL CODE/.test(j.apply_log || "")), jobCard],
-    ["🏢 Workday", "Big companies' hiring system: each company needs its own Workday account (email + password) before you can apply.",
-      rows.filter((j) => j.status === "new" && j.ats === "workday"), jobCard],
+      rows.filter((j) => j.status === "failed" && /^CAPTCHA/.test(log(j))), jobCard],
+    ["✉️ Needs the email code", "This site sends a security code to your email before it accepts an application, so the agent prepared every answer instead. Open it, upload your CV, paste the rest, Submit, type the code.",
+      rows.filter((j) => j.status === "failed" && /^EMAIL CODE/.test(log(j))), answersCard],
     ["⚠️ Auto-apply problems", "The agent tried but something went wrong (details inside). Tap Try again or apply yourself.",
-      rows.filter((j) => j.status === "failed" && !/^(CAPTCHA|EMAIL CODE)/.test(j.apply_log || "")), jobCard],
-    ["🌐 Other sites", "Posted on job boards that link to the company's own site. The agent can't apply there yet.",
-      rows.filter((j) => j.status === "new" && j.ats === ""), jobCard],
+      rows.filter((j) => j.status === "failed" && !/^(CAPTCHA|EMAIL CODE)/.test(log(j))), jobCard],
+    ["🏢 Workday (not approved yet)", "Tap Approve and the agent prepares the answers for you to submit.",
+      rows.filter((j) => j.status === "new" && j.ats === "workday"), jobCard],
+    ["🌐 Other sites", "Posted on job boards that link to the company's own site. Tap Approve and the agent prepares the answers for you.",
+      rows.filter((j) => j.status === "new" && !j.ats), jobCard],
   ];
-  const total = sections.slice(0, 4).reduce((a, s) => a + s[2].length, 0);
+  const total = sections.slice(0, 6).reduce((a, s) => a + s[2].length, 0);
   const nb = $("#n-badge"); nb.textContent = total; nb.classList.toggle("hidden", !total);
   $("#needs-list").innerHTML = sections.map(([title, help, list, card]) => list.length ? `
       <h2 class="section-h">${title} (${list.length})</h2><p class="hint">${help}</p>${grouped(list, card)}` : "").join("")
-    + (Number(pending[0].n) ? `<p class="hint">⏳ ${pending[0].n} more Internshala / LinkedIn applications are being prepared (a batch every hour).</p>` : "")
+    + (Number(pending[0].n) ? `<p class="hint">⏳ ${pending[0].n} more LinkedIn / Workday / other-site applications are being prepared for you (a batch every hour).</p>` : "")
     || `<div class="empty">Nothing needs you right now. 🎉</div>`;
   $("#needs-list").querySelectorAll("[data-copy]").forEach((b) => b.onclick = async () => {
     try { await navigator.clipboard.writeText(b.closest(".job").querySelector(`[data-text="${b.dataset.copy}"]`).textContent); toast("Copied"); }
@@ -333,13 +362,13 @@ async function loadNeeds() {
   wireCards($("#needs-list"), loadNeeds);
 }
 
-function greenhouseCard(j) {
+function answersCard(j) {
   const answers = (j.apply_log || "").split("\n").slice(1).filter((l) => l.trim() && !/^PROBLEMS:/.test(l))
     .map((l) => l.replace(/\s+\[(rule|cv|AI \(from your profile\)|your saved answer|cover letter)\]$/, "")).join("\n");
   return `<article class="job" data-id="${esc(j.id)}">
     <div class="job-title">${esc(j.title)}</div>
     <div class="job-meta">${esc(j.company)} · ${esc((j.location || "").slice(0, 60))}</div>
-    <div class="actions"><a class="btn small primary" href="${safeUrl(j.url)}" target="_blank" rel="noopener noreferrer">1. Open and apply ↗</a></div>
+    <div class="actions"><a class="btn small primary" href="${safeUrl(j.apply_url || j.url)}" target="_blank" rel="noopener noreferrer">1. Open and apply ↗</a></div>
     <div class="job-meta" style="margin-top:.5rem">CV to upload: <b>Dhruv_Joshi_CV_${esc(j.variant)}.pdf</b> (CVs tab)</div>
     <div class="job-meta" style="margin-top:.6rem"><b>2. Every answer</b> <button class="btn small" data-copy="ans">Copy all</button></div>
     <div class="paste" data-text="ans">${esc(answers || "(open Details for the log)")}</div>
@@ -348,15 +377,15 @@ function greenhouseCard(j) {
   </article>`;
 }
 
-function internshalaCard(j) {
+function preparedCard(j) {
   let p = {};
   try { p = JSON.parse((j.apply_log || "").replace(/^PREPARED:/, "")); } catch (_) {}
   return `<article class="job" data-id="${esc(j.id)}">
     <div class="job-title">${esc(j.title)}</div>
     <div class="job-meta">${esc(j.company)} · ${esc((j.location || "").slice(0, 60))} ${j.salary ? "· " + esc(j.salary) : ""}</div>
-    <div class="actions"><a class="btn small primary" href="${safeUrl(j.url)}" target="_blank" rel="noopener noreferrer">1. Open on ${j.ats === "linkedin" ? "LinkedIn" : "Internshala"} ↗</a></div>
+    <div class="actions"><a class="btn small primary" href="${safeUrl(j.url)}" target="_blank" rel="noopener noreferrer">1. Open ${j.ats === "linkedin" ? "on LinkedIn" : j.ats === "workday" ? "on Workday" : "and apply"} ↗</a></div>
     ${p.cv ? `<div class="job-meta" style="margin-top:.5rem">CV to upload: <b>${esc(p.cv)}</b> (CVs tab)</div>` : ""}
-    <div class="job-meta" style="margin-top:.6rem"><b>2. ${j.ats === "linkedin" ? "Cover note / “Why you?”" : "“Why should you be hired?”"}</b> <button class="btn small" data-copy="why">Copy</button></div>
+    <div class="job-meta" style="margin-top:.6rem"><b>2. Cover note / “Why you?”</b> <button class="btn small" data-copy="why">Copy</button></div>
     <div class="paste" data-text="why">${esc(p.why || "")}</div>
     <div class="job-meta" style="margin-top:.6rem"><b>Availability</b> <button class="btn small" data-copy="av">Copy</button></div>
     <div class="paste" data-text="av">${esc(p.availability || "")}</div>
@@ -368,7 +397,7 @@ function internshalaCard(j) {
 }
 
 async function loadQuestions() {
-  const rows = await sql("SELECT question, label, answer, example_job, options FROM answers ORDER BY (answer = '') DESC, asked_at DESC LIMIT 200");
+  const rows = await sql("SELECT question, label, answer, example_job, options FROM answers ORDER BY (COALESCE(answer, '') = '') DESC, asked_at DESC LIMIT 200");
   updateBadge(rows.filter((r) => !r.answer).length);
   const list = $("#questions-list");
   if (!rows.length) { list.innerHTML = `<div class="empty">No questions. The agent could answer everything so far. 🎉</div>`; return; }
@@ -456,11 +485,11 @@ async function loadSettings() {
   try { sources = JSON.parse(SETTINGS.sources || "{}"); } catch (_) {}
   const srcNames = { remotive: "Remotive", remoteok: "RemoteOK", himalayas: "Himalayas", jobicy: "Jobicy", weworkremotely: "We Work Remotely",
     hn: "Hacker News: Who is hiring", ats: "Company career pages (Greenhouse/Lever/Ashby/Workable/Recruitee/SmartRecruiters)",
-    internshala: "Internshala", linkedin: "LinkedIn (public listings, no login)" };
+    linkedin: "LinkedIn (public listings, no login)" };
 
   $("#settings-form").innerHTML = `
     ${sw("paused", "Running", "Turn off to pause everything (finding and applying).", true)}
-    ${sw("auto_apply", "Auto-apply", "On: applies by itself to every good match on Greenhouse/Lever/Ashby forms, no tap needed.")}
+    ${sw("auto_apply", "Auto-apply", "On: applies by itself to every good match on Greenhouse/Lever/Ashby/Workable forms, no tap needed.")}
     ${sw("dry_run", "Test mode", "On: fills forms and takes screenshots but does NOT submit. Turn off when you're happy.")}
     ${num("daily_cap", "Max automatic applications per day", "Safety limit.", 0, 50)}
     ${num("auto_threshold", "Minimum match score for auto-apply", "Jobs below this wait in the queue for you.", 0, 100)}
@@ -493,9 +522,9 @@ function start() {
   $("#login").classList.add("hidden");
   $("#app").classList.remove("hidden");
   loadSettingsData().catch(handleError);
-  sql("SELECT COUNT(*) AS n FROM jobs WHERE status = 'prepared' OR (status = 'failed' AND apply_log NOT LIKE 'NEEDS:%') OR (status = 'new' AND ats = 'workday')")
+  sql("SELECT COUNT(*) AS n FROM jobs WHERE status = 'prepared' OR (status = 'failed' AND COALESCE(apply_log, '') NOT LIKE 'NEEDS:%')")
     .then((r) => { const b = $("#n-badge"); b.textContent = r[0].n; b.classList.toggle("hidden", !Number(r[0].n)); }).catch(() => {});
-  sql("SELECT COUNT(*) AS n FROM answers WHERE answer = ''").then((r) => updateBadge(Number(r[0].n))).catch(() => {});
+  sql("SELECT COUNT(*) AS n FROM answers WHERE COALESCE(answer, '') = ''").then((r) => updateBadge(Number(r[0].n))).catch(() => {});
   const tab = location.hash.slice(1);
   showTab(LOADERS[tab] ? tab : "overview");
 }

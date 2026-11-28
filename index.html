@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0f172a">
   <title>Job Hunt · Dhruv</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>">
-  <link rel="stylesheet" href="style.css?v=11">
+  <link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
   <!-- Login -->
@@ -48,7 +48,12 @@
 
     <main class="content">
       <section id="tab-overview" class="tab">
+        <div id="view-toggle" class="seg" role="group" aria-label="Show">
+          <button data-view="all">All</button><button data-view="jobs">💼 Jobs</button><button data-view="internships">🎓 Internships</button>
+        </div>
         <div id="stats" class="stats"></div>
+        <h2>Workers</h2>
+        <div id="workers"></div>
         <h2>Last runs</h2>
         <div id="runs"></div>
       </section>
@@ -57,7 +62,7 @@
         <div class="toolbar">
           <select id="q-category">
             <option value="">All</option>
-            <option value="internship">Internships (Bangalore)</option>
+            <option value="internship">Internships</option>
             <option value="remote_job">Remote jobs</option>
             <option value="blr_office">Bangalore office jobs</option>
           </select>
@@ -92,11 +97,11 @@
       <section id="tab-tracking" class="tab hidden">
         <div class="toolbar">
           <select id="t-status">
-            <option value="approved,applying,ready,applied,failed,interview,offer,declined">All active</option>
+            <option value="approved,applying,ready,prepared,applied,failed,interview,offer,declined">All active</option>
             <option value="applied">✅ Applied</option>
             <option value="ready">Ready (filled, sends next run)</option>
             <option value="approved,applying">Waiting to apply</option>
-            <option value="applied">Applied</option>
+            <option value="prepared">Ready for you to submit</option>
             <option value="failed">Needs you (failed)</option>
             <option value="interview">Interview</option>
             <option value="offer">Offer</option>
@@ -140,7 +145,7 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="config.js?v=11"></script>
-  <script src="app.js?v=11"></script>
+  <script src="config.js?v=12"></script>
+  <script src="app.js?v=12"></script>
 </body>
 </html>

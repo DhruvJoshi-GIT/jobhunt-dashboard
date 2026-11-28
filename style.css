@@ -106,3 +106,9 @@ input, select, textarea { font: inherit; color: var(--text); background: var(--c
 .section-h:first-child { margin-top: .3rem; }
 .paste { white-space: pre-wrap; font-size: .88rem; background: var(--bg); border: 1px dashed var(--line); border-radius: 8px; padding: .6rem; margin-top: .5rem; }
 .tag.type { color: var(--text); border-color: var(--text); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; margin-bottom: .8rem; }
+.seg button { border: 0; background: transparent; color: var(--text); font: inherit; font-size: .88rem; padding: .4rem .9rem; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--accent); color: #fff; }
+.worker { margin-bottom: .5rem; }
+.worker.late { border-color: var(--bad); box-shadow: inset 3px 0 0 var(--bad); }
