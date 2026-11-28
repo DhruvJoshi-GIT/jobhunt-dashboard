@@ -179,6 +179,7 @@ async function loadOverview() {
     if (s.tried != null) parts.push(`${s.live ? "submitted" : "test mode"}: tried ${s.tried}, applied ${s.applied}, ready ${s.ready}, need answers ${s.needs_answers}, problems ${s.failed}`);
     if (s.errors && Object.keys(s.errors).length) parts.push(`⚠ errors: ${Object.keys(s.errors).join(", ")}`);
     if (s.note) parts.push(s.note);
+    if (s.skipped) parts.push(`skipped: ${s.skipped}`);
     return `<div class="card run">${r.ok ? "✅" : "⚠️"} <b>${esc(r.kind)}</b> · ${esc(ago(r.started_at))}<br><span class="muted">${esc(parts.join(" · "))}</span></div>`;
   }).join("") : `<div class="empty">No runs yet. Everything runs on GitHub Actions: the job finder every 6 h, applying every hour, the inbox every 30 min.</div>`;
 }
